@@ -7,11 +7,10 @@ from fastapi import FastAPI, HTTPException, Depends, Request, Header
 from fastapi.responses import StreamingResponse
 from fastapi.middleware.base import BaseHTTPMiddleware
 from pydantic import BaseModel
-from langchain.llms import OpenAI
-from langchain.chat_models import ChatOpenAI
+from langchain_openai import OpenAI, ChatOpenAI
 from langchain.prompts import PromptTemplate, ChatPromptTemplate
 from langchain.chains import LLMChain
-from langchain.schema import HumanMessage, SystemMessage
+from langchain_core.messages import HumanMessage, SystemMessage
 from dotenv import load_dotenv
 import json
 import logging
@@ -87,8 +86,8 @@ def get_openai_client() -> ChatOpenAI:
         raise HTTPException(status_code=500, detail="OpenAI API key not configured")
     
     return ChatOpenAI(
-        openai_api_key=api_key,
-        model_name="gpt-3.5-turbo",
+        api_key=api_key,
+        model="gpt-3.5-turbo",
         temperature=0.7
     )
 
@@ -99,8 +98,8 @@ def get_legacy_openai_client() -> OpenAI:
         raise HTTPException(status_code=500, detail="OpenAI API key not configured")
     
     return OpenAI(
-        openai_api_key=api_key,
-        model_name="gpt-3.5-turbo-instruct",
+        api_key=api_key,
+        model="gpt-3.5-turbo-instruct",
         temperature=0.7
     )
 
@@ -200,8 +199,8 @@ async def chat_completion(
     chat_prompt = ChatPromptTemplate.from_messages(messages)
     
     # Generate response
-    response = await chat_model.agenerate([messages])
-    reply = response.generations[0][0].text
+    response = await chat_model.ainvoke(messages)
+    reply = response.content
     
     return ChatResponse(reply=reply.strip())
 
@@ -216,8 +215,8 @@ async def chat_stream(
     async def generate_stream():
         # Configure the model for streaming
         streaming_model = ChatOpenAI(
-            openai_api_key=os.getenv("OPENAI_API_KEY"),
-            model_name="gpt-3.5-turbo",
+            api_key=os.getenv("OPENAI_API_KEY"),
+            model="gpt-3.5-turbo",
             temperature=0.7,
             streaming=True
         )
@@ -227,12 +226,20 @@ async def chat_stream(
         
         # Stream the response
         full_response = ""
-        async for chunk in streaming_model.astream(messages):
-            if hasattr(chunk, 'content') and chunk.content:
-                token = chunk.content
-                full_response += token
-                # Send each token as SSE
-                yield f"data: {json.dumps({'token': token})}\n\n"
+        try:
+            async for chunk in streaming_model.astream(messages):
+                if hasattr(chunk, 'content') and chunk.content:
+                    token = chunk.content
+                    full_response += token
+                    # Send each token as SSE
+                    yield f"data: {json.dumps({'token': token})}\n\n"
+        except Exception:
+            # Fallback to non-streaming if streaming fails
+            response = await streaming_model.ainvoke(messages)
+            full_response = response.content
+            # Send the full response as tokens
+            for token in full_response.split():
+                yield f"data: {json.dumps({'token': token + ' '})}\n\n"
         
         # Send final response
         yield f"data: {json.dumps({'reply': full_response})}\n\n"
