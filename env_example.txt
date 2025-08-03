@@ -1,0 +1,7 @@
+# Copy this file to .env and replace with your actual keys
+
+# OpenAI API Configuration
+OPENAI_API_KEY=sk-your-openai-api-key-here
+
+# Service Authentication  
+API_KEY=my-secret-api-key-12345
